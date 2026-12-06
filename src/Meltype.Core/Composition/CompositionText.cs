@@ -529,14 +529,17 @@ internal static class CompositionText
     /// <summary>区間分けの結果を決めるもの (打った単位・入力途中の子音・前後・自動判定を使うか・学習した語の版) をつないだもの。</summary>
     private static string SegmentsKey(CompositionTextState state, TextEnv env)
     {
+        // 同じ判定キーの中では、前後の文字から言語を判定するのは一度でよい。
+        var context = env.Context();
+        var learning = env.Fragment is { } origin ? origin.LearningContext : env.Settings.ContextualLearning ? context.PrecedingEnglish : null;
         var key = new StringBuilder();
         foreach (var unit in state.Units) key.Append(unit.Kana).Append('\u0001').Append(unit.Raw).Append('\u0002');
         key.Append('\u0003').Append(state.Pending).Append('\u0003')
-            .Append(env.Context().PrecedingEnglish switch { true => 'E', false => 'J', null => '-' })
-            .Append(env.Context().FollowingEnglish switch { true => 'E', false => 'J', null => '-' })
-            .Append(env.Context().PrecedingEnglishSentence ? 'S' : '-').Append(state.KanaInput ? 'K' : '-')
-            .Append(env.Context().PrecedingEnglishName ? 'N' : '-').Append(state.FullWidthParentheses ? 'W' : '-').Append(state.LaughterAfterKana ? 'L' : '-')
-            .Append(CompositionText.EffectiveManual(state, env) ? 'M' : '-').Append(':').Append(env.Detector.Memory?.Version ?? -1).Append(':').Append(LearningContext(state, env) switch { true => 'e', false => 'j', null => '-' });
+            .Append(context.PrecedingEnglish switch { true => 'E', false => 'J', null => '-' })
+            .Append(context.FollowingEnglish switch { true => 'E', false => 'J', null => '-' })
+            .Append(context.PrecedingEnglishSentence ? 'S' : '-').Append(state.KanaInput ? 'K' : '-')
+            .Append(context.PrecedingEnglishName ? 'N' : '-').Append(state.FullWidthParentheses ? 'W' : '-').Append(state.LaughterAfterKana ? 'L' : '-')
+            .Append(CompositionText.EffectiveManual(state, env) ? 'M' : '-').Append(':').Append(env.Detector.Memory?.Version ?? -1).Append(':').Append(learning switch { true => 'e', false => 'j', null => '-' });
         return key.ToString();
     }
 

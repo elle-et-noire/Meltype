@@ -35,10 +35,14 @@ internal static partial class CompositionController
         // 自分が確定した直後は、アプリ側のテキストがまだ更新されていないかもしれないので自分の記録を信じる。
         var recentOwnCommit = env.NowMs - state.LastCommitTime < OwnCommitTrustMs;
         if (!recentOwnCommit && CompositionOutput.Before(state.Out, env) is { } before)
-            return new TextContext(before, LanguageOf(before) ?? state.LastCommitEnglish, IsEnglishSentence(before), IsEnglishNameContext(before), after, LanguageOfStart(after));
+        {
+            var sentence = IsEnglishSentence(before);
+            return new TextContext(before, LanguageOf(before) ?? state.LastCommitEnglish, sentence, sentence && HasEnglishNameTrigger(before), after, LanguageOfStart(after));
+        }
         var english = state.LastCommitEnglish;
+        var committedSentence = english == true && IsEnglishSentence(state.LastCommitText);
         return new TextContext(english is null ? null : state.LastCommitText, english,
-            english == true && IsEnglishSentence(state.LastCommitText), english == true && IsEnglishNameContext(state.LastCommitText), after, LanguageOfStart(after));
+            committedSentence, committedSentence && HasEnglishNameTrigger(state.LastCommitText!), after, LanguageOfStart(after));
     }
 
     /// <summary>
@@ -68,10 +72,12 @@ internal static partial class CompositionController
         return words.Length >= 2 && words.All(w => w.Any(char.IsAsciiLetter) && w.All(c => char.IsAsciiLetterOrDigit(c) || c is ',' or '.' or '\'' or '-' or '!' or '?' or ':' or ';'));
     }
 
-    internal static bool IsEnglishNameContext(string? text)
+    internal static bool IsEnglishNameContext(string? text) => IsEnglishSentence(text) && HasEnglishNameTrigger(text!);
+
+    // 英文かどうかは呼び出し元が一度だけ調べる。ここでは最後の語だけを見る。
+    private static bool HasEnglishNameTrigger(string text)
     {
-        if (!IsEnglishSentence(text)) return false;
-        var words = text!.TrimEnd().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var words = text.TrimEnd().Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var last = words[^1].ToLowerInvariant();
         return last is "called" or "named" || words.Length >= 2 && last == "is" &&
             words[^2].ToLowerInvariant() is "name" or "surname" or "nickname";
