@@ -4751,6 +4751,30 @@ internal static class CompositionTests
     }
 
     /// <summary>決めた文節に区切る変換エンジン。</summary>
+    [Test]
+    public static void Space_PrefersJapaneseForKanaWithEitherEngine()
+    {
+        foreach (var zenzai in new[] { false, true })
+        {
+            var converter = new KanaOrLatinConverter(zenzai);
+            var k = new Keyboard(live: false, converter: converter);
+            k.Type("kurasuta ");
+            Assert.Equal("クラスタ", k.Host.View?.Text);
+            Assert.True(k.Host.View?.Candidates.Any(candidate => candidate == "cluster") == true, "英字も候補から選べる");
+
+            var english = new Keyboard(live: false, converter: converter);
+            english.Type("cluster ");
+            Assert.Equal("cluster ", english.Host.Document);
+        }
+    }
+
+    private sealed class KanaOrLatinConverter(bool zenzai) : IKanjiConverter
+    {
+        public IReadOnlyList<ConversionClause>? Convert(ConversionRequest request) => request.Hiragana == "くらすた"
+            ? [new("くらすた", request.Zenzai ? "cluster" : "クラスタ", Zenzai: zenzai && request.Zenzai)]
+            : null;
+    }
+
     private sealed class ClauseConverter(Dictionary<string, ConversionClause[]> clauses) : TestConverter
     {
         private readonly FakeConverter _inner = new();

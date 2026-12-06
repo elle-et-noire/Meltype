@@ -133,7 +133,10 @@ internal static partial class CompositionController
         if (utility is not null) clauses = [WithUtility(state, env, clauses, utility, segments[0].Kana)];
         // 変換したあとに続けて打っていたら、前に選んでいた候補を同じ読みの文節で使う
         foreach (var clause in clauses)
+        {
             if (state.KeptChoices.TryGetValue(clause.Reading, out var kept) && clause.Candidates.Contains(kept)) Prefer(clause, kept);
+            PreferJapaneseCandidate(clause);
+        }
         // 打ち始めの ・ は、Space で / にする。
         if (CompositionText.IsSlashAtStart(state.Text) && clauses is [var slash]) Prefer(slash, "/");
         state.Clauses = clauses;
@@ -190,6 +193,7 @@ internal static partial class CompositionController
                 clause.Raw = CompositionText.RawForReading(state.Text, env, segments, s, offset, clause.Reading.Length);
                 offset += clause.Reading.Length;
                 AddCandidates(state, env, clause);
+                PreferJapaneseCandidate(clause);
                 AddOldKana(clause);
                 AddTranslations(state, env, clause);
                 AddRawCandidates(state, env, clause);
@@ -302,6 +306,7 @@ internal static partial class CompositionController
         if ((env.Services.ContextRules?.Choose(reading, surrounding, clause.Text, text => Standalone(env, text)) ?? env.Learning.LearnedConversion(reading)) is { } preferred)
             Prefer(clause, preferred);
         KeepTypedSymbols(state, [clause], reading);
+        PreferJapaneseCandidate(clause);
         AddOldKana(clause);
         AddTranslations(state, env, clause);
         AddRawCandidates(state, env, clause);
@@ -696,6 +701,17 @@ internal static partial class CompositionController
 
     private static bool IsSymbolOnly(string text) => text.Length > 0 && !text.Any(char.IsLetterOrDigit);
 
+    // かなを英字に戻す候補 (くらすた → cluster) は一覧に残す。最初は、元の順序で最も上にある日本語を出す。
+    // 英字として区切った入力や、英単語と日本語を含む変換結果はそのままにする。
+    private static void PreferJapaneseCandidate(Clause clause)
+    {
+        if (clause.IsEnglish || clause.Alternatives is not null || !clause.Reading.Any(KanaChars.IsHiragana) || !clause.Text.Any(IsLatin) || clause.Text.Any(IsJapanese)) return;
+        if (clause.Candidates.Find(candidate => candidate.Any(IsJapanese)) is { } japanese) Prefer(clause, japanese);
+
+        static bool IsJapanese(char c) => IsKana(c) || KanaChars.IsKanji(c) || c is >= 'ｦ' and <= 'ﾝ';
+        static bool IsLatin(char c) => char.IsAsciiLetter(c) || c is >= 'Ａ' and <= 'Ｚ' or >= 'ａ' and <= 'ｚ';
+    }
+
     private static void Prefer(Clause clause, string text)
     {
         clause.Candidates.Remove(text);
@@ -952,6 +968,7 @@ internal static partial class CompositionController
         clause.Translations.Clear();
         if (env.Learning.LearnedConversion(clause.Reading) is { } learned) Prefer(clause, learned);
         KeepTypedSymbols(state, [clause], clause.Reading);
+        PreferJapaneseCandidate(clause);
     }
 
     /// <summary>変換エンジンで文節に区切って変換する (待つのは env.Deadline まで)。zenzai は Zenzai にも頼むか (<see cref="ConversionRequest.Zenzai"/>)。</summary>
