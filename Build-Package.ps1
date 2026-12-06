@@ -1,4 +1,4 @@
-﻿# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Yukishiro
 
 # -Version を付けると、公開するリリースの名前 (dist\Meltype-<版>-setup.exe) にする (GitHub Actions がタグから付ける)。
@@ -300,7 +300,15 @@ else {
     Copy-Item -LiteralPath (Join-Path $root 'packaging\update.ps1') -Destination $app
 }
 Copy-Item -LiteralPath (Join-Path $root 'LICENSE') -Destination (Join-Path $stage 'LICENSE.txt')
-Copy-Item -LiteralPath (Join-Path $root 'THIRD-PARTY-NOTICES.md') -Destination (Join-Path $stage 'THIRD-PARTY-NOTICES.txt')
+$notices = Join-Path $stage 'THIRD-PARTY-NOTICES.txt'
+Copy-Item -LiteralPath (Join-Path $root 'THIRD-PARTY-NOTICES.md') -Destination $notices
+# 配布物と同じソースへたどれるよう、ライセンスと一緒にコミットを入れる。
+if (Get-Command git -ErrorAction SilentlyContinue) {
+    $sourceCommit = git -C $root rev-parse --verify HEAD 2>$null
+    if ($LASTEXITCODE -eq 0 -and $sourceCommit -match '^[0-9a-f]{40}$') {
+        Add-Content -LiteralPath $notices -Encoding UTF8 -Value @('', '## Windows build source', "https://github.com/elle-et-noire/Meltype/commit/$sourceCommit")
+    }
+}
 Remove-Item -LiteralPath (Join-Path $dist 'selftest.txt') -ErrorAction SilentlyContinue
 
 if ($Portable) {

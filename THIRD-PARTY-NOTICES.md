@@ -4,6 +4,12 @@ Meltype のソースコード (このリポジトリ) には、次のものを�
 
 - かな配列 (月配列 U9・花配列・NICOLA・中指NICOLA・TRON 配列) の表 (`src/Meltype.Core/Input/KanaLayout.cs`): [benizara](https://github.com/k-ayaki/benizara) の配列定義ファイルから取りました。MIT License (Copyright (c) 2018 綾木健一郎)
 
+## Meltype の改変版 (elle-et-noire)
+
+2026-12-06 に、Meltype v1.7.1 をもとに、かな文節の候補順位、Windows のウィンドウごとの入力モード、メモ帳のインライン数式入力、キャレット周辺の文脈判定を改変しました。
+
+改変版のソースは https://github.com/elle-et-noire/Meltype/tree/custom にあります。Windows の配布物に同梱するこの文書の末尾に、ビルドしたコミットを記載します。元の著作権表示および GPL-3.0-or-later を引き継ぎます。
+
 ## 配布用パッケージに同梱しているもの
 
 | 部品 | ライセンス | 同梱先 |
