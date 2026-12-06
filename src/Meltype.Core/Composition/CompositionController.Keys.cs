@@ -28,6 +28,74 @@ internal static partial class CompositionController
         return true;
     }
 
+    /// <summary>数式中の英字は綴りを見せ、語が終わってから日英を判断する。</summary>
+    public static SessionResult PressInlineMath(CompositionState state, CompositionEnv env, KeyPress key, bool literalContinuation)
+    {
+        var composing = IsComposing(state);
+        // 数式の未判定の英字には半角英数の表示を使う。読みを入れたらひらがな、候補を開いたら通常の文節になる。
+        var pending = composing && state.Text.Mode == DisplayMode.HalfWidthAlphanumeric && !IsConverting(state);
+        var letter = !key.Modifier && key.Ch is { } typed && char.IsAsciiLetter(typed);
+        if (letter && !literalContinuation && (pending || !composing || IsConverting(state)))
+        {
+            CompositionOutput.Begin(state.Out);
+            if (!pending)
+            {
+                if (composing) CommitAll(state, env, preserveLatinRaw: false, preserveText: true);
+                BeginComposition(state, env);
+                state.Text.KanaInput = false;
+                state.Text.Mode = DisplayMode.HalfWidthAlphanumeric;
+            }
+            var ascii = key.Ch!.Value;
+            CompositionText.AppendKana(state.Text, ascii, ascii);
+            UpdateView(state, env);
+            return Result(state, env, consumed: true);
+        }
+
+        var convert = !key.Modifier && key.Vk == VirtualKeys.Convert;
+        if (!composing)
+        {
+            if (convert && env.Selection is { Length: > 0 }) return Press(state, env, key);
+            return new SessionResult(convert, [], null);
+        }
+
+        if (pending && !key.Modifier && key.Vk == VirtualKeys.Back)
+            return Press(state, env, key);
+
+        if (pending)
+        {
+            var raw = CompositionText.Raw(state.Text);
+            // 数字や _ が続く場合は識別子の途中。キャレットを動かすキーで止めた場合も、その時点の綴りを残す。
+            var wordEnded = !key.Modifier && (key.Vk is VirtualKeys.Space or VirtualKeys.Return ||
+                key.Ch is >= ' ' and <= '~' && !CompositionText.MathIdentifierChar(key.Ch.Value));
+            if ((convert || wordEnded) && MathWordReading(env, raw, convert) is { } reading)
+            {
+                CompositionText.Clear(state.Text);
+                state.Text.Mode = DisplayMode.Hiragana;
+                foreach (var c in reading) CompositionText.AppendKana(state.Text, c, c);
+            }
+            else
+            {
+                return CommitPending(state, env, consumed: convert, preserveText: true);
+            }
+        }
+
+        if (convert || !key.Modifier && (letter || key.Vk is VirtualKeys.Space or VirtualKeys.Back or VirtualKeys.Escape ||
+            IsConverting(state) && key.Vk is VirtualKeys.Left or VirtualKeys.Right or VirtualKeys.Up or VirtualKeys.Down))
+            return Press(state, env, key);
+        return CommitPending(state, env, consumed: !key.Modifier && key.Vk == VirtualKeys.Return, preserveText: true);
+    }
+
+    private static string? MathWordReading(CompositionEnv env, string word, bool force)
+    {
+        var analysis = env.Detector.Romaji.Analyze(word.ToLowerInvariant());
+        if (!analysis.IsValid || analysis.Partial is not ("" or "n" or "nn")) return null;
+        // a、sin、kana のような数式中の短い名前と既知の英単語を保護する。変換キーでなら短い読みも選べる。
+        if (!force && (!env.Settings.AutoDetection || !word.All(char.IsAsciiLetterLower) ||
+            analysis.Tokens.Count < 3 || env.Detector.IsKnownEnglishWord(null, word)))
+            return null;
+        return analysis.Partial.Length == 0 ? analysis.Kana : analysis.Kana + "ん";
+    }
+
     private static void HandleKey(CompositionState state, CompositionEnv env, KeyEvent e)
     {
         var vk = e.Vk;

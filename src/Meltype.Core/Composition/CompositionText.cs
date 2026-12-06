@@ -69,6 +69,23 @@ internal static class CompositionText
         }
         return inMath;
     }
+
+    // 制御綴の後や、すでにある英数字の途中への入力は同じ語の一部として通す。
+    public static bool JoinsLiteralMathWord(string before, string? after)
+    {
+        if (after is [var next, ..] && MathIdentifierChar(next)) return true;
+        if (before is not [.., var last]) return false;
+        if (MathIdentifierChar(last)) return true;
+        if (last != '\\') return false;
+
+        // \\ は改行の制御記号。バックスラッシュが奇数本なら続く英字は制御綴になる。
+        var first = before.Length - 1;
+        while (first > 0 && before[first - 1] == '\\') first--;
+        return (before.Length - first) % 2 != 0;
+    }
+
+    public static bool MathIdentifierChar(char c) => char.IsAsciiLetterOrDigit(c) || c is '_' or '@' or '\'' or '.';
+
     public static string Pending(CompositionTextState state) => state.Pending.ToString();
     public static bool IsEmpty(CompositionTextState state) => state.Units.Count == 0 && state.Pending.Length == 0;
 

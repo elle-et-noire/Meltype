@@ -64,6 +64,7 @@ internal static class ImeContractTests
         public void CloseAll() => Host.CloseAll();
 
         public string Document { get; set; } = "";
+        public string FollowingText { get; set; } = "";
 
         /// <summary>OS の IME の開閉 (TSF の OPENCLOSE)。</summary>
         public bool Open { get; set; } = true;
@@ -115,7 +116,7 @@ internal static class ImeContractTests
             // キャレットが動いたことは、見つけたときに caret で送る
             if (moved) Event("CaretMoved", instance, ",\"caret\":{\"moved\":true,\"passedKey\":0}");
             var composing = Composition.GetValueOrDefault(instance) is not null;
-            var surrounding = Sends switch { "Document" => $"\"before\":{Json(Document)},\"after\":\"\",", null => "", _ => $"\"before\":{Json(Sends)},\"after\":\"\"," };
+            var surrounding = Sends switch { "Document" => $"\"before\":{Json(Document)},\"after\":{Json(FollowingText)},", null => "", _ => $"\"before\":{Json(Sends)},\"after\":\"\"," };
             var field = $"{{{surrounding}\"composing\":{(composing ? "true" : "false")},\"traits\":{JsonSerializer.Serialize(Traits)}" +
                 (App is null ? "" : $",\"app\":{Json(App)}") + (Selection is null ? "" : $",\"selection\":{Json(Selection)}") + "}";
             var fieldFact = omitField ? "" : $",\"field\":{field}";
@@ -658,15 +659,76 @@ internal static class ImeContractTests
         front.Type("kokode");
         Assert.True(Japanese(front.Key('4', '$', shift: true)), front.Trace);
         Assert.Equal("ここで$", front.Document, front.Trace);
-        foreach (var c in @"x_i^2 + \frac{a}{b}")
-        {
-            // TSF はキーの文字も送る。アプリに通した文字を Front が確定済み文書に足す。
-            var output = front.Key(c == ' ' ? VirtualKeys.Space : char.ToUpperInvariant(c), c);
-            Assert.True(!Consumed(output) && Japanese(output), front.Trace);
-        }
+        TypeMath(front, @"x_i^2 + \frac{a}{b}");
+        Assert.Equal(@"ここで$x_i^2 + \frac{a}{b}", front.Document, front.Trace);
         front.Key('4', '$', shift: true);
         front.Type("tooku\n");
         Assert.Equal(@"ここで$x_i^2 + \frac{a}{b}$とおく", front.Document, front.Trace);
+    }
+
+    [Test]
+    public static void Tsf_NotepadRecognizesJapaneseAnywhereInInlineMath()
+    {
+        foreach (var (typed, expected) in new[]
+        {
+            ("x>0 naraba$", "x>0 ならば$"),
+            (@"\qq{naraba} + \mathrm{sin} + \text{naraba}$", @"\qq{ならば} + \mathrm{sin} + \text{ならば}$"),
+            (@"\naraba{naraba_i} + naraba2 + kana + \frac{a}{b}$", @"\naraba{naraba_i} + naraba2 + kana + \frac{a}{b}$"),
+            (@"\\naraba\$", @"\\ならば\$"),
+        })
+        {
+            var front = new Front { InputMethod = InputMode.Tsf, App = "notepad.exe", Document = "数式 $" };
+            front.Settings.SpaceWidth = SpaceWidth.FullWidth;
+            TypeMath(front, typed);
+            Assert.Equal("数式 $" + expected, front.Document, front.Trace);
+        }
+    }
+
+    [Test]
+    public static void Tsf_NotepadInlineMathSpaceAndConvertUseJapaneseCandidates()
+    {
+        var front = new Front { InputMethod = InputMode.Tsf, App = "notepad.exe", Document = "数式 $x + " };
+        TypeMath(front, "naraba");
+        var space = front.Key(VirtualKeys.Space, ' ');
+        Assert.True(Consumed(space) && Japanese(space) && View(space).GetProperty("converting").GetBoolean(), front.Trace);
+        Assert.Equal("ならば", front.Composition["t1"], front.Trace);
+        front.Key('\n');
+        Assert.Equal("数式 $x + ならば", front.Document, front.Trace);
+
+        front.Document = @"数式 $\qq{";
+        front.FollowingText = "}$";
+        TypeMath(front, "kana");
+        var convert = front.Key(VirtualKeys.Convert);
+        Assert.True(Consumed(convert) && Japanese(convert) && View(convert).GetProperty("converting").GetBoolean(), front.Trace);
+        Assert.Equal("かな", front.Composition["t1"], front.Trace);
+        front.Key('\n');
+        Assert.Equal(@"数式 $\qq{かな", front.Document, front.Trace);
+
+        front.Document = "数式 $";
+        front.FollowingText = "";
+        front.Selection = "kana";
+        Assert.True(View(front.Key(VirtualKeys.Convert)).GetProperty("converting").GetBoolean(), front.Trace);
+        Assert.Equal("かな", front.Composition["t1"], front.Trace);
+    }
+
+    [Test]
+    public static void Tsf_NotepadKeepsLiteralMathTextOnFocusLoss()
+    {
+        var front = new Front { InputMethod = InputMode.Tsf, App = "notepad.exe", Document = "数式 $文字" };
+        front.Settings.SpaceAroundEnglish = true;
+        TypeMath(front, "kana");
+        front.Event("CommitRequested");
+        Assert.Equal("数式 $文字kana", front.Document, front.Trace);
+    }
+
+    private static void TypeMath(Front front, string text)
+    {
+        // TSF は文字も送る。Front はアプリに通した文字を確定済み文書に足す。
+        foreach (var c in text)
+        {
+            var vk = c switch { ' ' => VirtualKeys.Space, '$' => '4', _ => char.ToUpperInvariant(c) };
+            Assert.True(Japanese(front.Key(vk, c, shift: c == '$')), front.Trace);
+        }
     }
 
     [Test]
@@ -678,6 +740,12 @@ internal static class ImeContractTests
         front.Document = "数式 $x_i + y";
         Assert.True(!Consumed(front.Key('z', moved: true)), front.Trace);
 
+        front.Document = "数式 $nar";
+        front.FollowingText = "aba$";
+        Assert.True(!Consumed(front.Key('a', moved: true)), front.Trace);
+        Assert.Equal("数式 $nara", front.Document, front.Trace);
+
+        front.FollowingText = "";
         front.Document = "";
         front.Event("CaretMoved", extra: Entered);
         front.Type("kana\n");

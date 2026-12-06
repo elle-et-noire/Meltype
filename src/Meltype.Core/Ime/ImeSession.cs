@@ -347,6 +347,10 @@ internal static class ImeSession
         var modifiers = Modifiers(key);
         var plain = modifiers == ShortcutModifiers.None;
         var vk = key.Vk != 0 ? ToggleShortcut.NormalizeHankakuKey(key.Vk) : VirtualKeyOf(key.Ch);
+        var mathText = InlineMathText(env, field);
+        if (mathText is not null && !ShowsJapanese(state, before)) mathText = null;
+        var afterMath = false;
+        var inMath = mathText is not null && CompositionText.InlineMathAtCaret(mathText, out afterMath);
         // 左右の Alt の押下は、単独押しかを見分けるためだけに受け取る (変換中の文字はそのまま。アプリに通す)
         if (vk is VirtualKeys.LMenu or VirtualKeys.RMenu)
         {
@@ -363,7 +367,7 @@ internal static class ImeSession
         if (IsLockKey(vk)) return PassThrough(state, env);
         if (vk == ToggleShortcut.Hankaku && !key.Ctrl && !key.Alt && !composing) return Consumed;
         if (vk == VirtualKeys.OemAttn && plain) return Switch(state, env, false, before, ref explicitChange, toggle: false);
-        if (vk is VirtualKeys.Kana or VirtualKeys.Convert or VirtualKeys.NonConvert && plain)
+        if (vk is VirtualKeys.Kana or VirtualKeys.Convert or VirtualKeys.NonConvert && plain && !(inMath && vk == VirtualKeys.Convert))
         {
             if (HandleRoleKey(state, env, vk) is { } role) return role;
             // 入力中の無変換は、英数キーと同じく確定してから英数にする。入力中の変換・かなは変換ボックスのキー
@@ -373,14 +377,16 @@ internal static class ImeSession
                 return key.Repeat ? Consumed : Switch(state, env, vk != VirtualKeys.NonConvert, before, ref explicitChange, toggle: false);
             }
         }
-        var afterMath = false;
-        if (env.Environment.InputMethod == InputMode.Tsf && ShowsJapanese(state, before) &&
-            field?.App?.Equals("notepad.exe", StringComparison.OrdinalIgnoreCase) == true && field.Before is { } mathText)
+        if (inMath)
         {
-            var inMath = CompositionText.InlineMathAtCaret(mathText, out afterMath);
-            if (inMath || (!key.Ctrl && !key.Alt && !key.Command && key.Ch == '$'))
-                return composing ? CommitForPassThrough(state, env) : Pass;
+            var press = new KeyPress(vk, key.Ch is > 0 and < 0x10000 ? (char)key.Ch : null, key.Shift, key.Ctrl, key.Alt, key.Command, env.TimeMs());
+            var math = CompositionController.PressInlineMath(state.Composition, Env(state, env), press,
+                CompositionText.JoinsLiteralMathWord(mathText!, field?.After));
+            if (!math.Consumed) CaretMoved(state, vk, key.Ctrl);
+            return math;
         }
+        if (mathText is not null && !key.Ctrl && !key.Alt && !key.Command && key.Ch == '$')
+            return composing ? CommitForPassThrough(state, env) : Pass;
         if (!composing && !key.Ctrl && !key.Alt && !key.Command && Snippet(state, env, vk, key, Before(state, field), settings, lastSnippet) is { } snippet) return snippet;
         // 複数のスカラーの文字 (アプリが元のイベントで入れる): 先頭が結合文字なら直前の文字につなげて確定する
         if (key.Text is { Length: > 0 } text && Rune.DecodeFromUtf16(text, out var first, out _) == System.Buffers.OperationStatus.Done)
@@ -403,6 +409,10 @@ internal static class ImeSession
         if (!result.Consumed) CaretMoved(state, vk, key.Ctrl);
         return result;
     }
+
+    private static string? InlineMathText(ImeEnv env, ImeField? field) =>
+        env.Environment.InputMethod == InputMode.Tsf && field?.App?.Equals("notepad.exe", StringComparison.OrdinalIgnoreCase) == true
+            ? field.Before : null;
 
     /// <summary>CapsLock・NumLock・ScrollLock。</summary>
     private static bool IsLockKey(int vk) => vk is 0x14 or 0x90 or 0x91;
@@ -783,7 +793,9 @@ internal static class ImeSession
     /// <summary>フォーカスが外れたときなど。未確定の内容をそのまま確定する。</summary>
     public static SessionResult CommitPending(ImeSessionState state, ImeEnv env)
     {
-        var result = CompositionController.CommitPending(state.Composition, Env(state, env));
+        // フォーカスを外したときも、数式には自動の空白を足さない。
+        var preserve = IsComposing(state) && InlineMathText(env, state.Field) is { } before && CompositionText.InlineMathAtCaret(before, out _);
+        var result = CompositionController.CommitPending(state.Composition, Env(state, env), preserveText: preserve);
         CompositionController.ResetContext(state.Composition);
         return result;
     }
