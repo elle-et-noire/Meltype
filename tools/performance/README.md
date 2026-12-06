@@ -41,6 +41,8 @@ dotnet run -c Release --project src/Meltype.Core.Tests -- --perf $env:TEMP\perf-
 dotnet run -c Release --project src/Meltype.Core.Tests -- --perf-compare $env:TEMP\perf-base.json $env:TEMP\perf-current.json
 ```
 
+`MELTYPE_PERF_ZENZAI=1` を指定すると、`MELTYPE_MOZC`・`MELTYPE_ZENZAI_SERVER`・`MELTYPE_ZENZAI_MODEL` で Mozc と Zenzai を使います。Zenzai が変換を返すまでの時間を含みます。cold / warm で消すのは Mozc のキャッシュだけです。`MELTYPE_PERF_LIVE=0` でライブ変換を OFF にできます。比較するときは両方の値を揃えてください。
+
 `--perf-compare` は、項目ごとの前・後・倍率を Markdown の表で出し (そのまま Pull Request に貼れます)、正解・不正解が変わった例文と、品質テストで新しく外れた例を出します。
 比べる 2 つの版は、どちらも `--perf` がある版 (#279 より後) にしてください。
 

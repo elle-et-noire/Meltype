@@ -315,6 +315,9 @@ internal static class Henkan
 
     public static string EngineName => Mozc.Value is not null ? "Mozc" : "なし (判定だけ)";
 
+    public static Engine.HybridConverter? CreateConverter(bool zenzai) =>
+        Mozc.Value is { } engine ? new Engine.HybridConverter(engine, zenzai ? () => Zenzai.Value : null) : null;
+
     /// <summary>漢字の読み (Mozc の逆変換。--jht が出てほしい文の読みを求める)。Mozc が無ければ null。</summary>
     public static Func<string, string?>? ReadingOf => Mozc.Value is { } mozc ? mozc.Reading : null;
 
@@ -329,7 +332,7 @@ internal static class Henkan
     public static CompositionTests.Keyboard Keyboard(bool zenzai, Learning.ConversionHistory? history = null, Detection.LanguageMemory? languages = null)
     {
         // アプリと同じく Mozc と Zenzai を合わせた変換エンジンを使う。答えが届くまで待つ (LateResults にしない)
-        var converter = Mozc.Value is { } engine ? new Engine.HybridConverter(engine, zenzai ? () => Zenzai.Value : null) : null;
+        var converter = CreateConverter(zenzai);
         return new(live: true, history: history, converter: converter is null ? null : new WithoutEngineLearning(converter),
             moreCandidates: converter is null ? null : reading => converter.Candidates(reading, long.MaxValue),
             userDictionary: new Meltype.Dictionary.UserDictionary(null), languages: languages, translations: Translations.Value)

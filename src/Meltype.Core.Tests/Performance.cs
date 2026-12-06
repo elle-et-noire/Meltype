@@ -46,9 +46,14 @@ internal static class Performance
         var quality = Quality.Run();
 
         var mozc = Henkan.Engine;
-        var converter = mozc is null ? null : new TimedConverter(mozc);
+        var zenzai = Environment.GetEnvironmentVariable("MELTYPE_PERF_ZENZAI") == "1";
+        if (zenzai && (mozc is null || Henkan.StartZenzai() is not null))
+            throw new InvalidOperationException("計測には Mozc と Zenzai の実行ファイルとモデルが必要です");
+        var live = Environment.GetEnvironmentVariable("MELTYPE_PERF_LIVE") != "0";
+        var engine = zenzai ? Henkan.CreateConverter(zenzai: true) : (IKanjiConverter?)mozc;
+        var converter = engine is null ? null : new TimedConverter(engine);
         var more = mozc is null ? null : new TimedCandidates(reading => mozc.Candidates(reading, long.MaxValue));
-        CompositionTests.Keyboard Keyboard() => new(live: true, converter: converter, moreCandidates: more is null ? null : more.Lookup,
+        CompositionTests.Keyboard Keyboard() => new(live: live, converter: converter, moreCandidates: more is null ? null : more.Lookup,
             userDictionary: new UserDictionary(null), translations: Henkan.TranslationDictionary);
 
         GC.Collect();
@@ -103,6 +108,7 @@ internal static class Performance
             }
             Console.Error.WriteLine($"計測 {sample + 1}/{samples}");
         }
+        if (zenzai && Henkan.ZenzaiFailure is { } failure) throw new InvalidOperationException(failure);
         var after = mozc?.Statistics();
         var peakWorkingSet = Process.GetCurrentProcess().PeakWorkingSet64;
         var heapEnd = GC.GetTotalMemory(forceFullCollection: true);
@@ -129,7 +135,8 @@ internal static class Performance
             {
                 commit = Git("rev-parse", "HEAD"),
                 branch = Git("rev-parse", "--abbrev-ref", "HEAD"),
-                engine = Henkan.EngineName,
+                engine = zenzai ? "Mozc + Zenzai" : Henkan.EngineName,
+                live,
                 os = System.Runtime.InteropServices.RuntimeInformation.OSDescription,
                 arch = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString(),
                 dotnet = Environment.Version.ToString(),
