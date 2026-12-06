@@ -159,20 +159,22 @@ public sealed partial class CompositionDetector
             unknown[p + 1] = unknown[p] + (char.IsAsciiLetter(c) && unreadable ? 1 : 0);
         }
 
-        // [位置, 状態, 軽い順]
-        var best = new LatticeNode?[length + 1, LatticeState.Count, keep];
+        // [位置][状態][軽い順]。各位置で到達する状態は一部なので、経路の配列は到達した状態だけに確保する。
+        var best = new LatticeNode?[length + 1][][];
+        for (var i = 0; i < best.Length; i++) best[i] = new LatticeNode?[LatticeState.Count][];
         var start = new LatticeState(precedingEnglish switch { true => englishSentence ? Side.Sentence : Side.English, false => Side.Japanese, null => Side.None },
             false, true, precedingEnglish == true, ContextSwitch: precedingEnglish == true);
-        best[0, start.Key, 0] = new LatticeNode(0, null, default);
+        Offer(0, start, 0, null, default);
 
-        void Offer(int position, LatticeState state, LatticeNode node)
+        void Offer(int position, LatticeState state, double cost, LatticeNode? previous, LatticeEdge edge)
         {
-            var key = state.Key;
+            var paths = best[position][state.Key] ??= new LatticeNode?[keep];
             var at = keep;
-            while (at > 0 && (best[position, key, at - 1] is not { } worse || node.Cost < worse.Cost)) at--;
+            while (at > 0 && (paths[at - 1] is not { } worse || cost < worse.Cost)) at--;
             if (at == keep) return;
-            for (var k = keep - 1; k > at; k--) best[position, key, k] = best[position, key, k - 1];
-            best[position, key, at] = node;
+            for (var k = keep - 1; k > at; k--) paths[k] = paths[k - 1];
+            // 上位の区切りに入れなかった経路は、後続の探索から参照されない。
+            paths[at] = new LatticeNode(cost, previous, edge);
         }
 
         // [start, end) の中の、ltu・xtu・ltsu・xtsu で打った っ のうち、後ろに入力が続くものの数
@@ -244,7 +246,7 @@ public sealed partial class CompositionDetector
                 next = new LatticeState(Side.Japanese, edge.Particle, state.AllEnglish && !edge.Letters, false);
             }
             next = next with { Sokuon = japanese && edge.Kana.EndsWith('っ') && DoubledAt(edge.End - 1) };
-            Offer(edge.End, next, new LatticeNode(from.Cost + step + sokuon, from, edge));
+            Offer(edge.End, next, from.Cost + step + sokuon, from, edge);
         }
 
         var englishLevel = !manual;
@@ -275,59 +277,65 @@ public sealed partial class CompositionDetector
                 if (forced < 0 && englishLevel) forced = VersionSuffixEnd(units, unit, pending);
             }
 
-            for (var slot = 0; slot < LatticeState.Count * keep; slot++)
+            for (var key = 0; key < LatticeState.Count; key++)
             {
-                var key = slot / keep;
-                if (best[p, key, slot % keep] is not { } node) continue;
+                if (best[p][key] is not { } paths) continue;
                 var state = LatticeState.FromKey(key);
-                var end = forced;
-                // ドメイン・拡張子の . の後ろ (tetr.io、MeltypeTip.dll)
-                if (end < 0 && unit > 0 && englishLevel && !kanaInput && units[unit - 1].Raw == "." && state.PreviousEnglish) end = DotSuffixEnd(prepared, learning, units, unit, pending);
-                if (end > unit)
+                foreach (var path in paths)
                 {
-                    var to = end == units.Count ? length : prepared.RawOffsets[end];
-                    OfferEdge(node, state, new LatticeEdge(p, to, true, "", false, false), KnownEnglishCost);
-                    continue;
-                }
-                if (technical)
-                {
-                    // 日本語の候補だけを出さない。英語の候補はそのまま使う (open は english-readable.txt の重み 0.7 のまま)
+                    if (path is not { } node) break;
+                    var end = forced;
+                    // ドメイン・拡張子の . の後ろ (tetr.io、MeltypeTip.dll)
+                    if (end < 0 && unit > 0 && englishLevel && !kanaInput && units[unit - 1].Raw == "." && state.PreviousEnglish) end = DotSuffixEnd(prepared, learning, units, unit, pending);
+                    if (end > unit)
+                    {
+                        var to = end == units.Count ? length : prepared.RawOffsets[end];
+                        OfferEdge(node, state, new LatticeEdge(p, to, true, "", false, false), KnownEnglishCost);
+                        continue;
+                    }
+                    if (technical)
+                    {
+                        // 日本語の候補だけを出さない。英語の候補はそのまま使う (open は english-readable.txt の重み 0.7 のまま)
+                        foreach (var (edge, cost) in english) OfferEdge(node, state, edge, cost);
+                        continue;
+                    }
+                    if (domain > unit)
+                        OfferEdge(node, state, new LatticeEdge(p, domain == units.Count ? length : prepared.RawOffsets[domain], true, "", false, false),
+                            KnownEnglishCost + ReadableDomainLetterCost * (text.IndexOf('.', p) - p));
+                    // 英文の中の記号 (, . ! ? -) は半角のまま
+                    if (unit >= 0 && !kanaInput && IsAsciiSymbol(units[unit]) && state.PreviousEnglish && state.AllEnglish &&
+                        KeepsPunctuationAfterEnglish(units, unit, pending, precedingEnglish))
+                    {
+                        OfferEdge(node, state, new LatticeEdge(p, p + 1, true, "", false, false), 0);
+                        continue;
+                    }
+                    if (neutral is { } symbol) OfferEdge(node, state, symbol, 0);
+                    foreach (var (edge, cost) in japanese) OfferEdge(node, state, edge, cost);
                     foreach (var (edge, cost) in english) OfferEdge(node, state, edge, cost);
-                    continue;
                 }
-                if (domain > unit)
-                    OfferEdge(node, state, new LatticeEdge(p, domain == units.Count ? length : prepared.RawOffsets[domain], true, "", false, false),
-                        KnownEnglishCost + ReadableDomainLetterCost * (text.IndexOf('.', p) - p));
-                // 英文の中の記号 (, . ! ? -) は半角のまま
-                if (unit >= 0 && !kanaInput && IsAsciiSymbol(units[unit]) && state.PreviousEnglish && state.AllEnglish &&
-                    KeepsPunctuationAfterEnglish(units, unit, pending, precedingEnglish))
-                {
-                    OfferEdge(node, state, new LatticeEdge(p, p + 1, true, "", false, false), 0);
-                    continue;
-                }
-                if (neutral is { } symbol) OfferEdge(node, state, symbol, 0);
-                foreach (var (edge, cost) in japanese) OfferEdge(node, state, edge, cost);
-                foreach (var (edge, cost) in english) OfferEdge(node, state, edge, cost);
             }
         }
 
         LatticeNode? chosen = null;
         var chosenCost = double.MaxValue;
         var finals = new List<(double Cost, LatticeState State, LatticeNode Node)>();
-        for (var slot = 0; slot < LatticeState.Count * keep; slot++)
+        for (var key = 0; key < LatticeState.Count; key++)
         {
-            var key = slot / keep;
-            if (best[length, key, slot % keep] is not { } node) continue;
+            if (best[length][key] is not { } paths) continue;
             var state = LatticeState.FromKey(key);
-            var cost = node.Cost;
-            if (state.Sokuon) cost += DanglingSokuonCost;
-            if (followingEnglish == true && state.Side == Side.Japanese && !state.Particle) cost += SwitchCost;
-            if (followingEnglish == false && state.IsEnglish && node.Edge.English) cost += SwitchCost;
-            finals.Add((cost, state, node));
-            if (cost < chosenCost)
+            foreach (var path in paths)
             {
-                chosen = node;
-                chosenCost = cost;
+                if (path is not { } node) break;
+                var cost = node.Cost;
+                if (state.Sokuon) cost += DanglingSokuonCost;
+                if (followingEnglish == true && state.Side == Side.Japanese && !state.Particle) cost += SwitchCost;
+                if (followingEnglish == false && state.IsEnglish && node.Edge.English) cost += SwitchCost;
+                finals.Add((cost, state, node));
+                if (cost < chosenCost)
+                {
+                    chosen = node;
+                    chosenCost = cost;
+                }
             }
         }
         if (LatticeTrace is { } trace)
