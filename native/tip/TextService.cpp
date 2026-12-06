@@ -672,10 +672,13 @@ STDMETHODIMP TextService::OnChange(REFGUID guid) {
         openClose->Release();
     }
     compartments->Release();
-    TipLog(L"入力モード: %s", open_ ? L"日本語" : L"英数");
-    if (!open_ && composition_ != nullptr) CommitAsync(false);
+    TipLog(L"入力モード: %s (thread=%lu, source=%s, composing=%d)", open_ ? L"日本語" : L"英数",
+           GetCurrentThreadId(), settingOpen_ ? L"Meltype" : L"TSF", composition_ != nullptr);
     // アプリ・Windows・Meltype.exe のキーボードフック (左右の Alt) が開閉を変えた: 次のキーを受け取るかが変わるので、すぐに伝える
     if (!settingOpen_ && !disabled_) Sync();
+    // TSF が一時的に閉じた場合、本体がこのウィンドウの日本語モードを返すことがある。
+    // 応答を反映した後も閉じている場合にだけ確定する。
+    if (!open_ && composition_ != nullptr) CommitAsync(false);
     UpdateLangBar();
     return S_OK;
 }
@@ -820,7 +823,8 @@ void TextService::ApplyState(const JsonValue& state, const std::string& field) {
     if (next.Active() != state_.Active() || !state_.known) TipLog(L"Meltype.exe: %s", next.Active() ? L"受け持ちます" : L"受け持ちません");
     state_ = std::move(next);
     if (state_.keys != preservedFrom_) RefreshPreservedKeys();
-    if (state_.Active() && state_.open != open_) pendingOpen_ = state_.open ? 1 : 0;
+    // フォーカス移動中には複数の応答が届くため、保留中の開閉も最新の状態で置き換える。
+    pendingOpen_ = state_.Active() && state_.open != open_ ? (state_.open ? 1 : 0) : -1;
 }
 
 std::string TextService::CaretMoved(bool left) {

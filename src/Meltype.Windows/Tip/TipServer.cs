@@ -533,6 +533,8 @@ internal sealed class TipServer : IDisposable
     /// </summary>
     internal TipConnection Connect(string? process, uint processId) => new(this, process, processId);
 
+    private readonly Dictionary<IntPtr, ImeWindowMode> _windowModes = [];
+
     /// <summary>
     /// 出来事を ImeHost で処理する。DLL が読めない入力欄の事実 (アプリ・ウィンドウのタイトル・UI Automation の要素・ゲームらしさ) は、ここで足す。
     /// 明示的にモードが変わったら、DLL が送ってきた位置に入力モードを一瞬表示する。
@@ -542,13 +544,26 @@ internal sealed class TipServer : IDisposable
         // 終わる途中 (変換エンジンなどを片付けた後) には何もしない
         if (_stop.IsCancellationRequested) return Inactive;
         var e = request.Event;
-        if (e.Field is { } field) e = e with { Field = connection.WithFacts(field) };
-        var output = connection.Host.Handle(e);
+        var foreground = Native.GetForegroundWindow();
+        if (e.Field is { } field) e = e with { Field = connection.WithFacts(field, foreground) };
+        var window = connection.OwnsWindow(foreground, request.Thread) && e.Caret?.FocusLeft != true &&
+            e.Type is not (ImeEventType.InstanceDestroyed or ImeEventType.CommitRequested or ImeEventType.CommittedByApp)
+            ? WindowMode(foreground, e.Field is not null) : null;
+        var output = connection.Host.Handle(e, window);
         if (request.Thread != 0) _altKeys[request.Thread] = output.State.HandlesInput && output.State.Capture.AltKeys;
         if (output.State.HandlesInput && connection.Process is { } process) Greet(process);
         if (output.State.ModeIndicatorMs > 0 && request.Thread != 0)
             _composition.ShowMode(output.State.LanguageMode == ImeLanguageMode.Japanese, output.State.ModeIndicatorMs, request.Thread, request.Anchor);
         return output.ToJson();
+    }
+
+    private ImeWindowMode? WindowMode(IntPtr window, bool hasField)
+    {
+        if (_windowModes.TryGetValue(window, out var mode)) return mode;
+        if (!hasField) return null;
+        // 入力欄は変わってもウィンドウは同じ。ウィンドウが閉じたときだけ選択を捨てる。
+        foreach (var closed in _windowModes.Keys.Where(handle => !Native.IsWindow(handle)).ToArray()) _windowModes.Remove(closed);
+        return _windowModes[window] = new ImeWindowMode();
     }
 
     // ---- 左右の Alt (ImeCapture.AltKeys) ----
@@ -712,15 +727,19 @@ internal sealed class TipServer : IDisposable
 
         public string? Process { get; }
 
+        // 別ウィンドウへフォーカスが移った後に届く要求を、新しいウィンドウの選択に結び付けない。
+        public bool OwnsWindow(IntPtr window, uint thread) => _processId != 0 && thread != 0 && window != IntPtr.Zero &&
+            Native.GetWindowThreadProcessId(window, out var process) == thread && process == _processId;
+
         /// <summary>DLL が読めない事実を足す。</summary>
-        public ImeField WithFacts(ImeField field)
+        public ImeField WithFacts(ImeField field, IntPtr foreground)
         {
             if (_java && !_looksLikeGame) _looksLikeGame = ForegroundTracker.IsForegroundJavaGame(_processId);
             var focus = _server._composition.Focus.Current;
             return field with
             {
                 App = Process is null ? null : Process + ".exe",
-                Title = KeyText.WindowTitle(Native.GetForegroundWindow()),
+                Title = KeyText.WindowTitle(foreground),
                 Element = new ImeElement(focus.Name, focus.ClassName),
                 Traits = _looksLikeGame ? [.. field.Traits, ImeTrait.Game] : field.Traits,
             };

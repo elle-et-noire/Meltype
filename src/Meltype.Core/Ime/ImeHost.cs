@@ -83,7 +83,10 @@ public sealed class ImeHost(IImeEnvironment environment, SessionParts parts, Fun
         _sessions.Clear();
     }
 
-    public ImeOutput Handle(ImeEvent e)
+    public ImeOutput Handle(ImeEvent e) => Handle(e, null);
+
+    /// <summary>Windows のトップレベルウィンドウに結び付くモードを、TSF のセッションをまたいで使う。</summary>
+    public ImeOutput Handle(ImeEvent e, ImeWindowMode? window)
     {
         if (e.Version != Version)
         {
@@ -107,12 +110,14 @@ public sealed class ImeHost(IImeEnvironment environment, SessionParts parts, Fun
             if (!active || e.Type is not (ImeEventType.KeyPressed or ImeEventType.ModeToggleRequested or ImeEventType.JapaneseModeSelected or ImeEventType.AlphanumericModeSelected) ||
                 e.Field?.Composing == true || _sessions.Count >= MaxSessions)
             {
-                return new(ImeSession.InitialState(active, e.ImeOpen ?? true, current.ForApp(e.Field?.App), ImeSession.IsGame(current, e.Field), ImeSession.AnnouncesFocus(e), NextRev()), Pass);
+                var appSettings = current.ForApp(e.Field?.App);
+                var open = active && ImeSession.UsesWindowMode(e.Field, appSettings) && window is not null ? window.Japanese : e.ImeOpen ?? true;
+                return new(ImeSession.InitialState(active, open, appSettings, ImeSession.IsGame(current, e.Field), ImeSession.AnnouncesFocus(e), NextRev()), Pass);
             }
             session = ImeSession.Create(env);
             _sessions[id] = session;
         }
-        return ImeSession.Handle(session, env, e, NextRev());
+        return ImeSession.Handle(session, env, e, NextRev(), window);
     }
 
     private static long NextRev() => Interlocked.Increment(ref s_rev);
@@ -121,4 +126,11 @@ public sealed class ImeHost(IImeEnvironment environment, SessionParts parts, Fun
 
     private static ImeOutput Inactive() =>
         new(new ImeState { Capture = new ImeCapture(), Revision = NextRev() }, Pass);
+}
+
+/// <summary>フロントがトップレベルウィンドウと同じ寿命で持つ。中身は本体だけが読み書きする。</summary>
+public sealed class ImeWindowMode
+{
+    // 新しく開いたウィンドウは半角英数で始める。
+    internal bool Japanese { get; set; }
 }

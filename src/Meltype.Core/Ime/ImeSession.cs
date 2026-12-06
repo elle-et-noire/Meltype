@@ -73,7 +73,7 @@ internal static class ImeSession
     public static bool IsGame(Settings settings, ImeField? field) =>
         settings.IsGame(field?.App, field?.Traits.Contains(ImeTrait.Game) == true);
 
-    public static ImeOutput Handle(ImeSessionState state, ImeEnv env, ImeEvent e, long rev)
+    public static ImeOutput Handle(ImeSessionState state, ImeEnv env, ImeEvent e, long rev, ImeWindowMode? window)
     {
         var field = e.Field ?? state.Field;
         CompositionController.SetPrivate(state.Composition, ForbidsLearning(field));
@@ -102,7 +102,11 @@ internal static class ImeSession
         var lastSnippet = state.LastSnippet;
         if (e.Type == ImeEventType.KeyPressed || e.Caret?.Moved == true) state.LastSnippet = null;
         NoteAltInterruption(state, e);
-        ApplyFacts(state, e, settings);
+        if (!active || !UsesWindowMode(field, settings)) window = null;
+        var openInWindow = window?.Japanese;
+        if (openInWindow is { } selected && e.ImeOpen is { } reported && selected != reported)
+            Diagnostics.Log.Decision($"{field?.App}: TSF の開閉 ({reported}) をウィンドウの選択 ({selected}) に戻します ({e.Type})");
+        ApplyFacts(state, e, settings, openInWindow ?? e.ImeOpen);
         // ゲームに入ったら英数にする (IsGame)
         var game = IsGame(all, state.Field);
         if (game && !state.Game) CompositionController.SetDirect(state.Composition, true);
@@ -133,6 +137,8 @@ internal static class ImeSession
         // ゲームでは、Enter で確定・Esc で取り消したら英数に戻す。ゲーム (Minecraft 26.2 までの GLFW など) はチャットを閉じたことを知らせてこないので、
         // 日本語のままだと閉じたあとの移動のキー (WASD) が変換中の文字になる。チャットを送る・閉じる前の Enter・Esc を区切りにする
         if (game && composing && !IsComposing(state) && e.Key?.Vk is VirtualKeys.Return or VirtualKeys.Escape) CompositionController.SetDirect(state.Composition, true);
+        // 明示的な操作と、英数でローマ字を検知して本体が切り替えた結果を同じウィンドウで引き継ぐ。
+        if (window is not null && (explicitChange || e.Type == ImeEventType.KeyPressed)) window.Japanese = !Direct(state);
         TrackLine(state, e, result);
         var snippetKeys = SnippetKeys(state, env, e, result, settings);
         // キーでアプリの文字が変わったあとの位置は、フロントが次の出来事 (caret) で知らせる
@@ -230,10 +236,10 @@ internal static class ImeSession
         };
     }
 
-    private static void ApplyFacts(ImeSessionState state, ImeEvent e, Settings settings)
+    private static void ApplyFacts(ImeSessionState state, ImeEvent e, Settings settings, bool? imeOpen)
     {
         // OS の IME の開閉が変わった (アプリ・Windows が変えた・ほかのフロントの操作): 本体のモードを合わせる
-        if (e.ImeOpen is { } open && Direct(state) == open)
+        if (imeOpen is { } open && Direct(state) == open)
         {
             CompositionController.SetDirect(state.Composition, !open);
             ForgetDirectInput(state);
@@ -266,6 +272,9 @@ internal static class ImeSession
                 : "コードの入力欄で、キャレットの前の文字が届くようになりました");
         }
     }
+
+    public static bool UsesWindowMode(ImeField? field, Settings settings) =>
+        !IsGame(settings, field) && (field is null || CodeFocusOf(field, settings) == CodeFocus.None);
 
     /// <summary>
     /// フォーカスのある所の種類。OS がターミナルと知らせてきたか、アプリの種類が「コード」なら、ターミナル・エディターと要素の名前から決める。

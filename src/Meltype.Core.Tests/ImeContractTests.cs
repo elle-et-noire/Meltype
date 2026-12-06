@@ -99,9 +99,11 @@ internal static class ImeContractTests
 
         public string Trace => "やり取り:\n" + string.Join("\n", _trace);
 
+        public ImeWindowMode? Window { get; set; }
+
         public JsonElement Send(string json)
         {
-            var reply = Host.Handle(json);
+            var reply = Window is { } window && ImeHost.Parse(json) is { } e ? Host.Handle(e, window).ToJson() : Host.Handle(json);
             _trace.Add($"  {json}\n    → {reply}");
             using var document = JsonDocument.Parse(reply);
             return document.RootElement.Clone();
@@ -621,6 +623,32 @@ internal static class ImeContractTests
         // ゲームでない入力欄は、OS の開閉のまま
         var general = new Front { InputMethod = InputMode.Tsf };
         Assert.True(general.Event("CaretMoved", extra: Entered).GetProperty("state").GetProperty("imeOpen").GetBoolean(), general.Trace);
+    }
+
+    [Test]
+    public static void Tsf_GeneralWindowKeepsItsModeAcrossFieldsAndThreads()
+    {
+        var original = new ImeWindowMode();
+        var front = new Front { InputMethod = InputMode.Tsf, App = "notepad.exe", Window = original };
+        front.Open = true;
+        Assert.True(!Japanese(front.Event("CaretMoved", extra: Entered)), front.Trace);
+        Assert.True(Japanese(front.Event("JapaneseModeSelected")), front.Trace);
+
+        front.Open = false;
+        Assert.True(Japanese(front.Event("CaretMoved", extra: Entered)), front.Trace);
+        front.Type("ka");
+        front.Open = false;
+        Assert.True(Japanese(front.Event("StateRequested", omitField: true)), front.Trace);
+        front.Type("na");
+        front.Key('\n');
+        Assert.Equal("かな", front.Document, front.Trace);
+
+        front.Window = new ImeWindowMode();
+        Assert.True(!Japanese(front.Event("CaretMoved", extra: Entered)), front.Trace);
+        front.Window = original;
+        Assert.True(Japanese(front.Event("CaretMoved", "t2", extra: Entered)), front.Trace);
+        front.CloseAll();
+        Assert.True(Japanese(front.Event("CaretMoved", extra: Entered)), front.Trace);
     }
 
     [Test]
