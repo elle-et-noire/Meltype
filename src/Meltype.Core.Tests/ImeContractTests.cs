@@ -652,6 +652,64 @@ internal static class ImeContractTests
     }
 
     [Test]
+    public static void Tsf_NotepadPassesInlineMathWithoutSwitchingModes()
+    {
+        var front = new Front { InputMethod = InputMode.Tsf, App = "notepad.exe" };
+        front.Type("kokode");
+        Assert.True(Japanese(front.Key('4', '$', shift: true)), front.Trace);
+        Assert.Equal("ここで$", front.Document, front.Trace);
+        foreach (var c in @"x_i^2 + \frac{a}{b}")
+        {
+            // TSF はキーの文字も送る。アプリに通した文字を Front が確定済み文書に足す。
+            var output = front.Key(c == ' ' ? VirtualKeys.Space : char.ToUpperInvariant(c), c);
+            Assert.True(!Consumed(output) && Japanese(output), front.Trace);
+        }
+        front.Key('4', '$', shift: true);
+        front.Type("tooku\n");
+        Assert.Equal(@"ここで$x_i^2 + \frac{a}{b}$とおく", front.Document, front.Trace);
+    }
+
+    [Test]
+    public static void Tsf_NotepadDerivesMathFromTheCurrentFieldAndCaret()
+    {
+        var front = new Front { InputMethod = InputMode.Tsf, App = "notepad.exe", Document = "数式 $x_" };
+        // キャレットを既存の式の途中へ移動した場合と、閉じる $ を消して末尾にいる場合は同じ規則。
+        Assert.True(!Consumed(front.Key('i', moved: true)), front.Trace);
+        front.Document = "数式 $x_i + y";
+        Assert.True(!Consumed(front.Key('z', moved: true)), front.Trace);
+
+        front.Document = "";
+        front.Event("CaretMoved", extra: Entered);
+        front.Type("kana\n");
+        Assert.Equal("かな", front.Document, front.Trace);
+
+        foreach (var (before, expected) in new[] { ("", "$skill "), ("price ", "price $5"), (@"金額 \$", @"金額 \$かな") })
+        {
+            front.Document = before;
+            if (before == "")
+            {
+                front.Key('4', '$', shift: true);
+                front.Type("skill");
+                front.Key(VirtualKeys.Space, ' ');
+            }
+            else if (before == "price ")
+            {
+                front.Key('4', '$', shift: true);
+                front.Key('5', '5');
+                front.Key('\n');
+                front.Document = front.Document.TrimEnd('\n');
+            }
+            else front.Type("kana\n");
+            Assert.Equal(expected, front.Document, front.Trace);
+        }
+
+        front.App = "other.exe";
+        front.Document = "数式 $x + ";
+        front.Type("kana\n");
+        Assert.Equal("数式 $x + かな", front.Document, front.Trace);
+    }
+
+    [Test]
     public static void EmailAndNumericFields_AreNotHandled()
     {
         foreach (var trait in new[] { "Email", "Numeric" })

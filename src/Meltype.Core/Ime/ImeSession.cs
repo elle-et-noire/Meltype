@@ -373,6 +373,14 @@ internal static class ImeSession
                 return key.Repeat ? Consumed : Switch(state, env, vk != VirtualKeys.NonConvert, before, ref explicitChange, toggle: false);
             }
         }
+        var afterMath = false;
+        if (env.Environment.InputMethod == InputMode.Tsf && ShowsJapanese(state, before) &&
+            field?.App?.Equals("notepad.exe", StringComparison.OrdinalIgnoreCase) == true && field.Before is { } mathText)
+        {
+            var inMath = CompositionText.InlineMathAtCaret(mathText, out afterMath);
+            if (inMath || (!key.Ctrl && !key.Alt && !key.Command && key.Ch == '$'))
+                return composing ? CommitForPassThrough(state, env) : Pass;
+        }
         if (!composing && !key.Ctrl && !key.Alt && !key.Command && Snippet(state, env, vk, key, Before(state, field), settings, lastSnippet) is { } snippet) return snippet;
         // 複数のスカラーの文字 (アプリが元のイベントで入れる): 先頭が結合文字なら直前の文字につなげて確定する
         if (key.Text is { Length: > 0 } text && Rune.DecodeFromUtf16(text, out var first, out _) == System.Buffers.OperationStatus.Done)
@@ -390,7 +398,7 @@ internal static class ImeSession
             return CommitCombiningForPassThrough(state, env, preserveLatinRaw: key.Ch is >= 0x0300 and <= 0x036F);
         // 補助面の文字 (絵文字など) は char に入らないので、未確定の内容を確定してからアプリに通す
         if (key.Ch >= 0x10000) return CommitForPassThrough(state, env);
-        var result = ComposeKey(state, env, vk, key.Ch > 0 ? (char)key.Ch : null, key.Shift, key.Ctrl, key.Alt, key.Command, key.ReleaseFollows);
+        var result = ComposeKey(state, env, vk, key.Ch > 0 ? (char)key.Ch : null, key.Shift, key.Ctrl, key.Alt, key.Command, key.ReleaseFollows, suppressSigil: afterMath);
         // アプリに通したキーはキャレットを動かすかもしれない (Core が通すと決めたので、フロントからは送られてこない)
         if (!result.Consumed) CaretMoved(state, vk, key.Ctrl);
         return result;
@@ -676,7 +684,7 @@ internal static class ImeSession
     /// 入力モードを切り替えるキーの意味は ImeSession が決めるので、ここでは見ない。
     /// </summary>
     /// <param name="releaseFollows">ワークアラウンド (ImeEventType.KeyReleased): 離したことは <see cref="HandleKeyUp"/> で届く。false なら押した直後に離したとみなす。</param>
-    public static SessionResult ComposeKey(ImeSessionState state, ImeEnv env, int vk, char? ch, bool shift, bool control, bool alt, bool command, bool releaseFollows = false)
+    public static SessionResult ComposeKey(ImeSessionState state, ImeEnv env, int vk, char? ch, bool shift, bool control, bool alt, bool command, bool releaseFollows = false, bool suppressSigil = false)
     {
         var before = LineBefore(state, state.Field);
         // 文字列を閉じる引用符は英数のままアプリに通す (打っている途中の日本語は確定する。空の文字列 "" を閉じるときも)。
@@ -708,7 +716,7 @@ internal static class ImeSession
         {
             CompositionController.MarkSlashAtStart(state.Composition);
         }
-        else if (!modifier && !CompositionController.IsComposing(state.Composition) && ch is { } c && settings.SigilWordsDirect && SigilWord.PassesAfter(before, c))
+        else if (!modifier && !suppressSigil && !CompositionController.IsComposing(state.Composition) && ch is { } c && settings.SigilWordsDirect && SigilWord.PassesAfter(before, c))
         {
             return CompositionController.Pass(state.Composition, Env(state, env), now);
         }

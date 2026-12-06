@@ -38,6 +38,37 @@ internal static class CompositionText
     private static readonly Config.Settings FragmentSettings = new();
 
     public static IReadOnlyList<CompositionUnit> Units(CompositionTextState state) => state.Units;
+
+    // 同じ行にある、和文に続く $ が開始。空白を挟んでもよい。行頭や英字の後の $skill は既存の扱いに任せる。
+    // キャレット前の確定済み文字だけを読むので、式の途中への移動、閉じる $ の削除、別の欄への移動に追従する。
+    public static bool InlineMathAtCaret(string before, out bool afterMath)
+    {
+        var line = before.AsSpan();
+        line = line[(line.LastIndexOfAny('\r', '\n') + 1)..];
+        var inMath = false;
+        afterMath = false;
+        for (var offset = 0; offset < line.Length;)
+        {
+            var next = line[offset..].IndexOf('$');
+            if (next < 0) break;
+            var dollar = offset + next;
+            offset = dollar + 1;
+            var previous = dollar;
+            while (previous > 0 && line[previous - 1] == '\\') previous--;
+            if ((dollar - previous) % 2 != 0) continue; // \\$ は数式の区切りにならない。
+            if (inMath)
+            {
+                inMath = false;
+                afterMath = offset == line.Length;
+            }
+            else if (line[..dollar].TrimEnd() is [.., var c] &&
+                (KanaChars.IsHiraganaOrLongMark(c) || KanaChars.IsKanjiOrKatakana(c) || c is >= 'ｦ' and <= 'ﾝ'))
+            {
+                inMath = true;
+            }
+        }
+        return inMath;
+    }
     public static string Pending(CompositionTextState state) => state.Pending.ToString();
     public static bool IsEmpty(CompositionTextState state) => state.Units.Count == 0 && state.Pending.Length == 0;
 
